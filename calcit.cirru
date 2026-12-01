@@ -86,7 +86,8 @@
           :schema $ quote $ Fn Packet (-> Unit) (:generics Packet) (:features :io :state)
         'reload! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn reload! ()
-            if (nil? client-errors)
+            if
+              .none? $ nil->option client-errors
               do (hud! |inactive nil) (remove-watch! *store :changes) (remove-watch! *states :changes) (clear-cache!) (render-app!)
                 add-watch! *store :changes $ fn (store prev)
                   hint-fn $ Fn (Option schema/ClientStore) (Option schema/ClientStore) (-> Unit)
@@ -1089,6 +1090,7 @@
           :schema $ quote $ Fn Input
             -> $ Result Op String
             :generics Input
+            :open :decode
         'decode-page $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn decode-page (value)
             match value
@@ -1232,7 +1234,9 @@
             match input
               (:none) None
               (:some value)
-                if (nil? value) None value
+                match (nil->option value)
+                  (:none) None
+                  (:some present) present
           :examples $ []
           :schema $ quote $ Fn (Option Input) (-> Dynamic) (:generics Input)
         'parse-auth $ %{} 'CodeEntry (:doc |)
@@ -1374,6 +1378,7 @@
           :schema $ quote $ Fn Input
             -> $ Map Tag Dynamic
             :generics Input
+            :open :decode
         'session $ %{} 'CodeEntry (:doc |)
           :code $ quote $ def session
             Session :id None :user-id None :nickname None :router router :messages $ {}
@@ -1413,6 +1418,7 @@
           :schema $ quote $ Fn Input
             -> $ Map Tag Dynamic
             :generics Input
+            :open :decode
         'user $ %{} 'CodeEntry (:doc |)
           :code $ quote $ def user
             User :id | :name | :password | :nickname None :avatar None
@@ -1483,7 +1489,7 @@
             let
                 op-id $ generate-id!
                 op-time $ get-timestamp $ get-time!
-              if config/dev? $ println |Dispatch! op sid
+              if config/dev? $ println |Dispatch! (&enum:nth op 0) sid
               match op
                 (:effect/persist) (persist-db!)
                 _ $ reset! *reel $ reel-reducer @*reel updater op sid op-id op-time config/dev?
