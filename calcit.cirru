@@ -1759,7 +1759,12 @@
               (:ok a) (Result :ok a)
               (:err _)
                 let
-                    normalized $ .replace (.replace text "|:: :auth" "|%:: 'Auth :auth") "|:: 'auth" "|%:: 'Auth :auth"
+                    trimmed $ trim text
+                    normalized $ if (starts-with? trimmed "|:: :auth ")
+                      str "|%:: 'Auth :auth " $ slice trimmed 9
+                      if (starts-with? trimmed "|:: 'auth ")
+                        str "|%:: 'Auth :auth " $ slice trimmed 9
+                        , text
                   match (try-parse-cirru-edn-as normalized app.schema/Auth)
                     (:ok a) (Result :ok a)
                     (:err _) (Result :err "|Invalid saved authentication data")
@@ -1911,46 +1916,50 @@
             match (try-parse-cirru-edn-as text app.schema/Op)
               (:ok op) (Result :ok op)
               (:err err-msg)
-                if (starts-with? text "|:: :issue/add nil")
-                  Result :ok $ Op :issue/add "|default content"
-                  if (starts-with? text "|:: :issue/update")
-                    let
-                        body $ trim $ .replace text "|:: :issue/update" |
-                        body-clean $ if (starts-with? body |$)
-                          trim $ slice body 1
-                          , body
-                      match (edn:parse body-clean)
-                        (:err e) (Result :err e)
-                        (:ok v)
-                          match (edn-diff/edn->twig-val v)
+                let
+                    trimmed $ trim text
+                  if (starts-with? trimmed "|:: :issue/add nil")
+                    Result :ok $ Op :issue/add "|default content"
+                    if (starts-with? trimmed "|:: :user/log-out nil")
+                      Result :ok $ Op :user/log-out
+                      if (starts-with? trimmed "|:: :issue/update")
+                        let
+                            body $ trim $ slice trimmed 17
+                            body-clean $ if (starts-with? body |$)
+                              trim $ slice body 1
+                              , body
+                          match (edn:parse body-clean)
                             (:err e) (Result :err e)
-                            (:ok tv)
-                              match tv
-                                (:map entries)
-                                  let
-                                      id-res $ match (twig-get-field entries |id)
-                                        (:err e) (Result :err e)
-                                        (:ok x) (twig-str x)
-                                      content-res $ match
-                                        edn-diff/twig-map-find entries $ edn-diff/TwigKey :tag |content
-                                        (:none) (Result :ok None)
-                                        (:some x) (twig-opt-str-decode x)
-                                      desc-res $ match
-                                        edn-diff/twig-map-find entries $ edn-diff/TwigKey :tag |desc
-                                        (:none) (Result :ok None)
-                                        (:some x) (twig-opt-str-decode x)
-                                    match id-res
-                                      (:err e) (Result :err e)
-                                      (:ok id)
-                                        match content-res
+                            (:ok v)
+                              match (edn-diff/edn->twig-val v)
+                                (:err e) (Result :err e)
+                                (:ok tv)
+                                  match tv
+                                    (:map entries)
+                                      let
+                                          id-res $ match (twig-get-field entries |id)
+                                            (:err e) (Result :err e)
+                                            (:ok x) (twig-str x)
+                                          content-res $ match
+                                            edn-diff/twig-map-find entries $ edn-diff/TwigKey :tag |content
+                                            (:none) (Result :ok None)
+                                            (:some x) (twig-opt-str-decode x)
+                                          desc-res $ match
+                                            edn-diff/twig-map-find entries $ edn-diff/TwigKey :tag |desc
+                                            (:none) (Result :ok None)
+                                            (:some x) (twig-opt-str-decode x)
+                                        match id-res
                                           (:err e) (Result :err e)
-                                          (:ok content)
-                                            match desc-res
+                                          (:ok id)
+                                            match content-res
                                               (:err e) (Result :err e)
-                                              (:ok desc)
-                                                Result :ok $ Op :issue/update $ IssueEdit :id id :content content :desc desc
-                                _ $ Result :err "|Expected map for IssueEdit"
-                    Result :err err-msg
+                                              (:ok content)
+                                                match desc-res
+                                                  (:err e) (Result :err e)
+                                                  (:ok desc)
+                                                    Result :ok $ Op :issue/update $ IssueEdit :id id :content content :desc desc
+                                    _ $ Result :err "|Expected map for IssueEdit"
+                        Result :err err-msg
           :examples $ []
           :schema $ quote $ Fn String
             -> $ Result Op String
