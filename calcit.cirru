@@ -10,7 +10,7 @@
     :server $ {} (:description |) (:init-fn 'app.server/main!) (:mode :native) (:reload-fn 'app.server/reload!) (:target :native)
       :feature-policy $ {}
       :modules $ [] |recollect/ |ws-edn.calcit/ |cumulo-util.calcit/ |cumulo-reel.calcit/ |calcit-wss/ |calcit.std/
-      :type-slots $ {}
+      :type-slots $ {} $ :dispatch-op 'app.schema/Op
   :files $ {}
     'app.client $ %{} 'FileEntry
       :defs $ {}
@@ -33,7 +33,7 @@
                 port $ .unwrap-or (get query |port)
                   str $ :port config/site
                 opened $ fn (event) (simulate-login!) &unit
-                closed $ fn (event) (reset! *store None) (shared/console-error! "|Lost connection!") &unit
+                closed $ fn (event) (reset! *store None) (render-app!) (shared/console-error! "|Lost connection!") &unit
               ws-edn.client/ws-connect-typed!
                 if config/dev? (str |ws:// host |: port) (str |wss:// host |/ws)
                 ws-edn.client/ClientConfig :retry-base-ms None :retry-max-ms None :retry-jitter None :heartbeat-timeout-ms None :class-mapper schema/wire-classes
@@ -44,7 +44,9 @@
           :code $ quote $ defn dispatch! (op)
             match op
               (:states cursor state)
-                reset! *states $ update-states @*states cursor state
+                do
+                  reset! *states $ update-states @*states cursor state
+                  render-app!
               (:effect/connect) (connect!)
               _ $ ws-send! op
             , &unit
@@ -55,12 +57,6 @@
             println "|Running mode:" $ if config/dev? |dev |release
             render-app!
             connect!
-            add-watch! *store :changes $ fn (store prev)
-              hint-fn $ Fn (Option schema/ClientStore) (Option schema/ClientStore) (-> Unit)
-              render-app!
-            add-watch! *states :changes $ fn (states prev)
-              hint-fn $ Fn (Map Tag respo.schema/StateValue) (Map Tag respo.schema/StateValue) (-> Unit)
-              render-app!
             println "|App started!"
             , &unit
           :examples $ []
@@ -79,29 +75,22 @@
                   :patch changes
                   match (schema/apply-store-patch @*store changes)
                     (:ok value)
-                      reset! *store $ Some value
+                      do
+                        reset! *store $ Some value
+                        render-app!
                     (:err detail) (eprintln "|Rejected store patch:" detail)
             , &unit
           :examples $ []
           :schema $ quote $ Fn EdnValue (-> Unit) (:features :io :state)
         'reload! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn reload! ()
-            if
-              .none? $ nil->option client-errors
+            if (js-nullish? client-errors)
               do
                 let
                     show-hud! $ js-cast hud! $ Fn String (JsNullish JsObject) (-> Unit)
                   show-hud! |inactive nil
-                remove-watch! *store :changes
-                remove-watch! *states :changes
                 clear-cache!
                 render-app!
-                add-watch! *store :changes $ fn (store prev)
-                  hint-fn $ Fn (Option schema/ClientStore) (Option schema/ClientStore) (-> Unit)
-                  render-app!
-                add-watch! *states :changes $ fn (states prev)
-                  hint-fn $ Fn (Map Tag respo.schema/StateValue) (Map Tag respo.schema/StateValue) (-> Unit)
-                  render-app!
                 println "|Code updated!"
               let
                   show-err! $ js-cast hud! $ Fn String (JsNullish JsObject) (-> Unit)
@@ -164,11 +153,11 @@
                 <> |Logs
                 a $ {} (:inner-text |Add) (:style ui/link)
                   :on-click $ fn (e d!)
-                    hint-fn $ Fn respo.schema/RespoEvent
+                    fn-type $ Fn respo.schema/RespoEvent
                       Fn *dispatch-op $ -> Unit
                       -> Unit
                     .show add-plugin d! $ fn (text)
-                      hint-fn $ Fn String $ -> Unit
+                      fn-type $ Fn String $ -> Unit
                       when
                         not $ blank? text
                         d! $ schema/Op :issue/add-log $ schema/AddLog :issue-id issue-id :content text
@@ -188,7 +177,7 @@
                     messages $ filter-map-kv
                       :messages $ :session store
                       fn (id message)
-                        hint-fn $ Fn String schema/Message $ ->
+                        fn-type $ Fn String schema/Message $ ->
                           MapEntryDecision String $ Map Tag String
                         MapEntryDecision :keep id $ {}
                           :id $ :id message
@@ -240,7 +229,7 @@
                       , None
                     comp-messages messages ({})
                       fn (info d!)
-                        hint-fn $ Fn (Map Tag respo-message.schema/MessageField)
+                        fn-type $ Fn (Map Tag respo-message.schema/MessageField)
                           Fn *dispatch-op $ -> Unit
                           -> Unit
                         d! $ schema/Op :session/remove-message $ match
@@ -266,7 +255,7 @@
                 log-ids $ .sort-by
                   .to-list $ keys logs
                   fn (id)
-                    hint-fn $ Fn String $ -> Number
+                    fn-type $ Fn String $ -> Number
                     negate $ :created-time $ .unwrap (get logs id)
               div
                 {} $ :style $ {} (:padding "|16px 0px")
@@ -278,11 +267,11 @@
                     space-x 16
                     a $ {} (:style ui/link) (:inner-text |Edit)
                       :on-click $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn *dispatch-op $ -> Unit
                           -> Unit
                         .show content-plugin d! $ fn (text)
-                          hint-fn $ Fn String $ -> Unit
+                          fn-type $ Fn String $ -> Unit
                           when
                             not $ blank? text
                             d! $ schema/Op :issue/update $ schema/IssueEdit :id (:id issue) :content (Some text) :desc None
@@ -294,7 +283,7 @@
                     a $ {} (:inner-text |Toggle)
                       :style $ merge ui/link $ {} (:user-select :none)
                       :on-click $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn *dispatch-op $ -> Unit
                           -> Unit
                         d! $ schema/Op :issue/toggle-solved $ :id issue
@@ -305,11 +294,11 @@
                       :style $ merge ui/link $ {} (:user-select :none)
                       :inner-text |Edit
                       :on-click $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn *dispatch-op $ -> Unit
                           -> Unit
                         .show desc-plugin d! $ fn (text)
-                          hint-fn $ Fn String $ -> Unit
+                          fn-type $ Fn String $ -> Unit
                           when
                             not $ blank? text
                             d! $ schema/Op :issue/update $ schema/IssueEdit :id (:id issue) :content None :desc (Some text)
@@ -325,7 +314,7 @@
                   div ({})
                     keyed-> ({})
                       map log-ids $ fn (id)
-                        hint-fn $ Fn String $ -> respo.schema/ChildPair
+                        fn-type $ Fn String $ -> respo.schema/ChildPair
                         keyed-component id $ comp-log (>> states id) (:id issue)
                           .unwrap $ get logs id
                 .render content-plugin
@@ -354,11 +343,11 @@
                   space-x 16
                   a $ {} (:style ui/link) (:inner-text |Edit)
                     :on-click $ fn (e d!)
-                      hint-fn $ Fn respo.schema/RespoEvent
+                      fn-type $ Fn respo.schema/RespoEvent
                         Fn *dispatch-op $ -> Unit
                         -> Unit
                       .show content-plugin d! $ fn (text)
-                        hint-fn $ Fn String $ -> Unit
+                        fn-type $ Fn String $ -> Unit
                         when
                           not $ blank? text
                           d! $ schema/Op :issue/update-log $ schema/LogEdit :id (:id log) :issue-id issue-id :content text
@@ -385,7 +374,7 @@
                 {}
                   :style $ {} (:cursor :pointer) (:line-height |32px)
                   :on-click $ fn (e d!)
-                    hint-fn $ Fn respo.schema/RespoEvent
+                    fn-type $ Fn respo.schema/RespoEvent
                       Fn *dispatch-op $ -> Unit
                       -> Unit
                     d! $ schema/Op :effect/connect
@@ -434,7 +423,7 @@
                 ids $ .sort-by
                   .to-list $ keys issues
                   fn (id)
-                    hint-fn $ Fn String $ -> Number
+                    fn-type $ Fn String $ -> Number
                     negate $ :touched-time $ .unwrap (get issues id)
               div
                 {} $ :style ui/column
@@ -442,7 +431,7 @@
                 space-y 8
                 keyed-> ({})
                   map ids $ fn (id)
-                    hint-fn $ Fn String $ -> respo.schema/ChildPair
+                    fn-type $ Fn String $ -> respo.schema/ChildPair
                     keyed-component id $ comp-issue $ .unwrap (get issues id)
           :examples $ []
           :schema $ quote $ Fn (Map String schema/Issue) (-> respo.schema/Component) (:features :js-ffi)
@@ -457,7 +446,7 @@
               div
                 {}
                   :on-click $ fn (e d!)
-                    hint-fn $ Fn respo.schema/RespoEvent
+                    fn-type $ Fn respo.schema/RespoEvent
                       Fn *dispatch-op $ -> Unit
                       -> Unit
                     d! $ schema/Op :router/change $ struct-with schema/router (:name :issue)
@@ -480,7 +469,7 @@
                 ids $ .sort-by
                   .to-list $ keys issues
                   fn (id)
-                    hint-fn $ Fn String $ -> Number
+                    fn-type $ Fn String $ -> Number
                     negate $ :touched-time $ .unwrap (get issues id)
               div
                 {} $ :style ui/column
@@ -488,11 +477,11 @@
                   {} $ :style ui/row-parted
                   button $ {} (:inner-text "|New Topic") (:style ui/button)
                     :on-click $ fn (e d!)
-                      hint-fn $ Fn respo.schema/RespoEvent
+                      fn-type $ Fn respo.schema/RespoEvent
                         Fn *dispatch-op $ -> Unit
                         -> Unit
                       .show add-plugin d! $ fn (text)
-                        hint-fn $ Fn String $ -> Unit
+                        fn-type $ Fn String $ -> Unit
                         when
                           not $ blank? text
                           d! $ schema/Op :issue/add text
@@ -502,7 +491,7 @@
                 space-y 8
                 keyed-> ({})
                   map ids $ fn (id)
-                    hint-fn $ Fn String $ -> respo.schema/ChildPair
+                    fn-type $ Fn String $ -> respo.schema/ChildPair
                     keyed-component id $ comp-issue $ .unwrap (get issues id)
                 .render add-plugin
           :examples $ []
@@ -569,7 +558,7 @@
                         :value $ :username state
                         :style ui/input
                         :on-input $ fn (e d!)
-                          hint-fn $ Fn respo.schema/RespoEvent
+                          fn-type $ Fn respo.schema/RespoEvent
                             Fn *dispatch-op $ -> Unit
                             -> Unit
                           d! $ schema/Op :states cursor $ struct-with state
@@ -580,7 +569,7 @@
                         :value $ :password state
                         :style ui/input
                         :on-input $ fn (e d!)
-                          hint-fn $ Fn respo.schema/RespoEvent
+                          fn-type $ Fn respo.schema/RespoEvent
                             Fn *dispatch-op $ -> Unit
                             -> Unit
                           d! $ schema/Op :states cursor $ struct-with state
@@ -604,7 +593,7 @@
         'on-submit $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn on-submit (username password signup?)
             fn (e dispatch!)
-              hint-fn $ Fn respo.schema/RespoEvent
+              fn-type $ Fn respo.schema/RespoEvent
                 Fn *dispatch-op $ -> Unit
                 -> Unit
               dispatch! $ if signup? (schema/Op :user/sign-up username password) (schema/Op :user/log-in username password)
@@ -665,7 +654,7 @@
         'on-navigate $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn on-navigate (page)
             fn (e d!)
-              hint-fn $ Fn respo.schema/RespoEvent
+              fn-type $ Fn respo.schema/RespoEvent
                 Fn *dispatch-op $ -> Unit
                 -> Unit
               d! $ schema/Op :router/change $ struct-with schema/router (:name page)
@@ -707,7 +696,7 @@
                   map
                     .to-list $ keys members
                     fn (k)
-                      hint-fn $ Fn Number $ -> respo.schema/ChildPair
+                      fn-type $ Fn Number $ -> respo.schema/ChildPair
                       let
                           username $ .unwrap $ get members k
                         keyed-element k $ div
@@ -722,7 +711,7 @@
                   {}
                     :style $ merge ui/button
                     :on-click $ fn (e d!)
-                      hint-fn $ Fn respo.schema/RespoEvent
+                      fn-type $ Fn respo.schema/RespoEvent
                         Fn *dispatch-op $ -> Unit
                         -> Unit
                       browser/location-replace! $ str
@@ -734,7 +723,7 @@
                   {}
                     :style $ merge ui/button $ {} (:color :red) (:border-color :red)
                     :on-click $ fn (e dispatch!)
-                      hint-fn $ Fn respo.schema/RespoEvent
+                      fn-type $ Fn respo.schema/RespoEvent
                         Fn *dispatch-op $ -> Unit
                         -> Unit
                       dispatch! $ schema/Op :user/log-out
@@ -908,7 +897,7 @@
                 session $ .unwrap $ get (:sessions logged) 1
                 view $ app.twig.container/twig-container logged session 0
                 receive $ fn (base frame)
-                  hint-fn $ Fn (Option ClientStore) String $ -> (Result ClientStore String)
+                  fn-type $ Fn (Option ClientStore) String $ -> (Result ClientStore String)
                   match (edn:parse frame)
                     (:err detail) (Result :err detail)
                     (:ok edn-val)
@@ -2088,7 +2077,7 @@
           :code $ quote $ defn get-backup-path! ()
             let
                 now $ extract-time $ get-time!
-              join-path calcit-dirname |backups
+              join-path $ [] calcit-dirname |backups
                 str $ .unwrap $ get now :month
                 str
                   .unwrap $ get now :day
@@ -2191,7 +2180,7 @@
             wss-serve!
               {} $ :port port
               fn (event)
-                hint-fn $ Fn wss.core/WssEvent $ -> Unit
+                fn-type $ Fn wss.core/WssEvent $ -> Unit
                 match event
                   (:connect sid)
                     do
@@ -2211,7 +2200,7 @@
         'stop-tasks! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn stop-tasks! ()
             .each @*tasks $ fn (task)
-              hint-fn $ Fn FfiTask $ -> Unit
+              fn-type $ Fn FfiTask $ -> Unit
               .cancel! task
             reset! *tasks $ []
             , &unit
@@ -2233,7 +2222,7 @@
               .each
                 .to-list $ .keys $ :sessions db
                 fn (sid)
-                  hint-fn $ Fn Number $ -> Unit
+                  fn-type $ Fn Number $ -> Unit
                   let
                       session $ .unwrap $ get (:sessions db) sid
                       old-twig $ schema/encode-optional-store-twig $ get @*client-caches sid
@@ -2345,7 +2334,7 @@
         'twig-members $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn twig-members (sessions users)
             filter-map-kv sessions $ fn (sid session)
-              hint-fn $ Fn Number schema/Session $ ->
+              fn-type $ Fn Number schema/Session $ ->
                 MapEntryDecision Number $ Option String
               MapEntryDecision :keep sid $ match (:user-id session)
                 (:none) None
@@ -2381,7 +2370,7 @@
               (:session/remove-message id) (session/remove-message db id sid op-id op-time)
               (:user/log-in username password) (user/log-in db username password sid op-id op-time)
               (:user/sign-up username password) (user/sign-up db username password sid op-id op-time)
-              (:user/log-out) (user/log-out db nil sid op-id op-time)
+              (:user/log-out) (user/log-out db &unit sid op-id op-time)
               (:router/change data) (router/change db data sid op-id op-time)
               (:issue/add content) (issue/add-issue db content sid op-id op-time)
               (:issue/del id) (issue/del-issue db id sid op-id op-time)
@@ -2626,7 +2615,7 @@
                 struct-with db $ :sessions $ assoc (:sessions db) sid
                   struct-with current $ :user-id None
           :examples $ []
-          :schema $ quote $ Fn schema/Db Nil Number String Number (-> schema/Db)
+          :schema $ quote $ Fn schema/Db Unit Number String Number (-> schema/Db)
         'sign-up $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn sign-up (db username password sid op-id op-time)
             match
@@ -2653,7 +2642,7 @@
             :code $ quote $ let
                 connected $ session/connect schema/database 1 |c1 0
                 registered $ sign-up connected |demo |secret 1 |u1 1
-                logged-out $ log-out registered nil 1 |out 2
+                logged-out $ log-out registered &unit 1 |out 2
                 wrong $ log-in logged-out |demo |wrong 1 |bad 3
                 logged-in $ log-in wrong |demo |secret 1 |login 4
                 duplicate $ sign-up logged-in |demo |another 1 |duplicate 5
